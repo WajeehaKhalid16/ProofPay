@@ -4,7 +4,7 @@
 
 AI agents can create payment requests, but they cannot go beyond what both the freelancer and the client have actually approved.
 
-**Status:** initial scaffold only. No application code has been written yet. ProofPay is being built phase by phase for the PayPal AI Hackathon ("Build What's Next with PayPal and AI", Devpost).
+**Status:** Phase 1 (application foundation). The FastAPI backend, SQLite initialization and React + Vite shell run locally, connected through a health check. The agreement workflow, gateway, payment agent, PayPal integration and memory features are not built yet. ProofPay is being built phase by phase for the PayPal AI Hackathon ("Build What's Next with PayPal and AI", Devpost).
 
 Read [`CONTEXT.md`](CONTEXT.md) first. It is the single source of truth for requirements, architecture, scope, and rules.
 
@@ -37,13 +37,13 @@ Read [`CONTEXT.md`](CONTEXT.md) first. It is the single source of truth for requ
 
 ## Tech stack
 
-Taken from `CONTEXT.md` section 10. Not installed yet.
+Taken from `CONTEXT.md` section 10.
 
 | Layer | Choice |
 |---|---|
-| Frontend | React (Vite) or Next.js (to be chosen) |
-| Backend | Python + FastAPI, Pydantic |
-| Database | SQLite |
+| Frontend | React 19 + Vite 6 (plain JavaScript) |
+| Backend | Python 3.13, FastAPI, Pydantic, pydantic-settings, Uvicorn |
+| Database | SQLite (Python standard library `sqlite3`) |
 | AI | Local model via Ollama, or a free hosted tier (to be chosen) |
 | Payments | PayPal Sandbox, Invoicing API v2 |
 | Hashing | Python `hashlib` SHA-256 |
@@ -57,14 +57,19 @@ ProofPay/
 ├── CONTEXT.md                source of truth: requirements, architecture, rules
 ├── .env.example              configuration placeholders (copy to .env, never commit .env)
 ├── .gitignore
+├── data/                     local SQLite database (created at startup, git-ignored)
 ├── backend/
+│   ├── requirements.txt      runtime dependencies (pinned)
+│   ├── requirements-dev.txt  runtime + test dependencies
+│   ├── pytest.ini
 │   ├── app/
+│   │   ├── main.py           FastAPI app factory and entry point
 │   │   ├── api/
-│   │   │   ├── routes/       FastAPI route handlers
+│   │   │   ├── routes/       FastAPI route handlers (health.py)
 │   │   │   └── schemas/      Pydantic request/response models
 │   │   ├── config/           settings loaded from environment variables
-│   │   ├── db/
-│   │   │   └── migrations/   schema migrations (SQLite)
+│   │   ├── db/               connections, transactions, init_db()
+│   │   │   └── migrations/   numbered .sql files applied in order at startup
 │   │   ├── conversations/    shared workspace and persistent conversation history
 │   │   ├── agreements/
 │   │   │   ├── extraction/   AI agreement extractor (terms as JSON)
@@ -83,9 +88,13 @@ ProofPay/
 │       ├── integration/
 │       └── fixtures/         fake demo data only
 ├── frontend/
+│   ├── package.json
+│   ├── vite.config.js        dev server on :5173, proxies /api to the backend
+│   ├── index.html
 │   ├── public/
 │   └── src/
-│       ├── api/              backend API client
+│       ├── api/              backend API client (client.js, health.js)
+│       ├── hooks/            React hooks (useBackendHealth)
 │       ├── components/
 │       └── pages/            workspace, approval, agent console, verification
 ├── docs/
@@ -99,11 +108,47 @@ Two boundaries are enforced by this layout and must stay that way:
 - Only `backend/app/gateway/` may call `backend/app/paypal/`.
 - `backend/app/memory/` and `backend/app/retrieval/` must never be imported by `backend/app/gateway/`.
 
-## Setup
+## Setup (Windows)
 
-Not available yet. Setup and run instructions will be added as each phase lands.
+Requirements: Python 3.13 (with the `py` launcher) and Node.js 20 or newer. All commands are for PowerShell, run from the repository root unless stated.
 
-Configuration lives in `.env` (copied from `.env.example`). PayPal credentials go in backend environment variables only and are never exposed to the browser or the payment agent.
+### 1. Configuration
+
+```powershell
+Copy-Item .env.example .env
+```
+
+The defaults work for local development. `.env` is git-ignored; never commit it. Only variables starting with `VITE_` reach the browser, so never give a secret that prefix. PayPal credentials are read only by the backend, and not until the PayPal phase.
+
+### 2. Backend (terminal 1)
+
+```powershell
+cd backend
+py -3.13 -m venv .venv
+.venv\Scripts\python -m pip install -r requirements-dev.txt
+.venv\Scripts\python -m uvicorn app.main:app --reload
+```
+
+The API runs at http://127.0.0.1:8000. Check it at http://127.0.0.1:8000/api/health. Interactive API docs are at http://127.0.0.1:8000/docs. On first start the SQLite database is created at `data/proofpay.db`.
+
+### 3. Frontend (terminal 2)
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+Open http://localhost:5173. The "System status" card shows whether the backend answered the health check. If it says "Backend unavailable", start the backend and click "Check again".
+
+### 4. Tests
+
+```powershell
+cd backend
+.venv\Scripts\python -m pytest
+```
+
+Tests use a temporary database and never read your `.env`.
 
 ## License
 
