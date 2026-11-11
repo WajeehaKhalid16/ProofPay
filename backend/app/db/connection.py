@@ -26,7 +26,10 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 
 def connect(db_path: Path) -> sqlite3.Connection:
     """Open a connection with safe defaults."""
-    conn = sqlite3.connect(db_path, isolation_level=None, timeout=10)
+    # check_same_thread=False: FastAPI may open a request's connection in one
+    # worker thread and use it in another. Each connection still belongs to
+    # exactly one request and is never shared between requests.
+    conn = sqlite3.connect(db_path, isolation_level=None, timeout=10, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
@@ -52,6 +55,23 @@ def transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
         conn.execute("ROLLBACK")
         raise
     else:
+        conn.execute("COMMIT")
+
+
+@contextmanager
+def read_snapshot(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
+    """Run several SELECTs against one consistent snapshot.
+
+    Inside an existing transaction this is a no-op (that transaction already
+    gives a consistent view).
+    """
+    if conn.in_transaction:
+        yield conn
+        return
+    conn.execute("BEGIN")
+    try:
+        yield conn
+    finally:
         conn.execute("COMMIT")
 
 

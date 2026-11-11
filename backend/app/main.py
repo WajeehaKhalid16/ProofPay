@@ -10,14 +10,18 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.host_guard import HostGuardMiddleware
+
 from app.api import api_router
 from app.config import Settings, get_settings
 from app.db import init_db
+from app.errors import register_error_handlers
 
 DESCRIPTION = (
     "Human-approved agreements. AI-powered payments. Enforced boundaries. "
-    "AI agents can request invoices, but a deterministic Authorization Gateway "
-    "decides, based only on agreement versions both parties approved."
+    "Prototype in progress: workspaces and editable agreement drafts exist today. "
+    "In a later phase, a deterministic Authorization Gateway will decide invoice "
+    "requests based only on agreement versions both parties approved."
 )
 
 
@@ -37,9 +41,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_origins=settings.cors_origin_list,
         allow_credentials=False,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-        allow_headers=["Content-Type", "Idempotency-Key"],
+        allow_headers=["Content-Type", "Idempotency-Key", "If-Match"],
     )
+    # Added last so it runs first: reject unexpected Host headers (DNS rebinding).
+    app.add_middleware(HostGuardMiddleware, allowed_hosts=settings.allowed_host_list)
 
+    register_error_handlers(app)
     app.include_router(api_router)
     return app
 
