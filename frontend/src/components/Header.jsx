@@ -4,7 +4,7 @@ export default function Header({ health }) {
   return (
     <header className="header">
       <div className="container header__inner">
-        <a className="brand" href="/" aria-label="ProofPay home">
+        <a className="brand" href="#/" aria-label="ProofPay home">
           <span className="brand__mark" aria-hidden="true">P</span>
           <span className="brand__name">ProofPay</span>
         </a>
