@@ -16,25 +16,65 @@ def test_module_level_app_is_importable():
     assert module_app.title == "ProofPay API"
 
 
-def test_only_phase_one_and_two_routes_are_exposed(client):
+def test_only_phase_one_to_six_routes_are_exposed(client):
     paths = set(client.get("/openapi.json").json()["paths"])
+    p = "/api/projects/{project_id}"
     assert paths == {
         "/api/health",
         "/api/ai/status",
         "/api/projects",
-        "/api/projects/{project_id}",
-        "/api/projects/{project_id}/messages",
-        "/api/projects/{project_id}/draft",
-        "/api/projects/{project_id}/draft/apply-milestone-sum",
-        "/api/projects/{project_id}/draft/review-ai-fields",
-        "/api/projects/{project_id}/draft/milestones",
-        "/api/projects/{project_id}/draft/milestones/order",
-        "/api/projects/{project_id}/draft/milestones/{milestone_id}",
-        "/api/projects/{project_id}/extraction",
+        "/api/sessions",
+        "/api/session",
+        p,
+        f"{p}/messages",
+        f"{p}/draft",
+        f"{p}/draft/apply-milestone-sum",
+        f"{p}/draft/review-ai-fields",
+        f"{p}/draft/milestones",
+        f"{p}/draft/milestones/order",
+        f"{p}/draft/milestones/{{milestone_id}}",
+        f"{p}/draft/from-version/{{version_no}}",
+        f"{p}/extraction",
+        # Phase 3
+        f"{p}/versions",
+        f"{p}/versions/verify",
+        f"{p}/versions/{{version_no}}",
+        f"{p}/versions/{{version_no}}/approvals",
+        f"{p}/agreement/status",
+        f"{p}/agreement/approved",
+        # Phase 4
+        f"{p}/memories",
+        f"{p}/memories/search",
+        f"{p}/memories/extract",
+        f"{p}/memories/review",
+        f"{p}/memories/{{memory_id}}",
+        f"{p}/memories/{{memory_id}}/history",
+        f"{p}/assistant/ask",
+        f"{p}/assistant/turns",
+        f"{p}/assistant/turns/{{turn_id}}/evidence",
+        # Phase 5 + 6
+        "/api/session/billing-email",
+        f"{p}/payments/balances",
+        f"{p}/payments/requests",
+        f"{p}/payments/decisions",
+        f"{p}/payments/decisions/{{decision_id}}",
+        f"{p}/payments/invoices",
+        f"{p}/payments/invoices/{{operation_id}}",
+        f"{p}/payments/invoices/{{operation_id}}/submit",
+        f"{p}/payments/invoices/{{operation_id}}/refresh",
+        f"{p}/payments/invoices/{{operation_id}}/cancel",
+        f"{p}/payments/agent",
+        f"{p}/payments/invoices/{{operation_id}}/braintree/pay",
+        f"{p}/payments/invoices/{{operation_id}}/braintree/refresh",
+        f"{p}/payments/braintree/check",
+        "/api/braintree/status",
+        "/api/paypal/status",
+        "/api/paypal/webhook",
+        # Phase 7
+        f"{p}/audit/timeline",
+        f"{p}/audit/decisions/{{decision_id}}",
+        f"{p}/audit/export",
     }
-    joined = " ".join(paths)
-    for later in ("approve", "version", "invoice", "gateway", "paypal", "memory"):
-        assert later not in joined
 
 
 def test_untrusted_host_headers_are_rejected(client):

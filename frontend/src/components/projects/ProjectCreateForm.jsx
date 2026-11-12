@@ -5,6 +5,8 @@ import Field from '../common/Field.jsx'
 
 const EMPTY = { title: '', description: '', freelancer_name: '', client_name: '' }
 
+// Creates the project and its two participants. The response carries the two
+// one-time access keys, which the parent shows to the creator.
 export default function ProjectCreateForm({ onCreated }) {
   const [values, setValues] = useState(EMPTY)
   const [submitting, setSubmitting] = useState(false)
@@ -18,9 +20,9 @@ export default function ProjectCreateForm({ onCreated }) {
     setSubmitting(true)
     setError(null)
     try {
-      const project = await createProject(values)
+      const created = await createProject(values)
       setValues(EMPTY)
-      onCreated(project)
+      onCreated(created)
     } catch (err) {
       setError(err)
     } finally {

@@ -6,10 +6,11 @@ import { fieldErrorMap } from '../../lib/format.js'
 import { EmptyState, ErrorNotice, Loading } from '../common/States.jsx'
 import DraftEditor from './DraftEditor.jsx'
 import ExtractionPanel from './ExtractionPanel.jsx'
+import FreezeControl from './FreezeControl.jsx'
 import ValidationIssues from './ValidationIssues.jsx'
 
-export default function DraftPanel({ projectId, onConversationChanged }) {
-  const draft = useAsync((signal) => getDraft(projectId, { signal }), [projectId])
+export default function DraftPanel({ projectId, reloadKey = 0, onConversationChanged, onFrozen }) {
+  const draft = useAsync((signal) => getDraft(projectId, { signal }), [projectId, reloadKey])
   const [form, setForm] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
@@ -148,6 +149,7 @@ export default function DraftPanel({ projectId, onConversationChanged }) {
               }}
             />
             {draft.data && <ValidationIssues validation={draft.data.validation} dirty={dirty} />}
+            {draft.data && <FreezeControl projectId={projectId} draft={draft.data} dirty={dirty} onFrozen={onFrozen} />}
           </>
         )}
       </section>

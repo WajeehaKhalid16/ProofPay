@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from app.api.deps import get_provider_factory
 from app.main import create_app
-from tests.conftest import FakeProvider, rev
+from tests.conftest import FakeProvider, make_project, rev
 
 PROPOSAL = {
     "title": "Website redesign",
@@ -66,7 +66,7 @@ def test_ai_values_are_marked_by_the_server_and_survive_reload(client, project, 
 
     # Survives a backend restart.
     with TestClient(create_app(test_settings)) as fresh:
-        reloaded = fresh.get(f"/api/projects/{project['id']}/draft").json()
+        reloaded = fresh.get(f"/api/projects/{project['id']}/draft", headers=project["auth"]["client"]).json()
     assert sources(reloaded) == src
 
 
@@ -80,8 +80,10 @@ def test_saving_without_proposal_id_never_marks_ai(client, project, use_provider
 
 def test_unknown_or_foreign_proposal_id_is_rejected(client, project, use_provider):
     extraction = setup_proposal(client, project, use_provider)
-    other = client.post("/api/projects", json={"title": "O", "freelancer_name": "F", "client_name": "C"}).json()
-    response = client.post(f"/api/projects/{other['id']}/draft", json=body_from_proposal(extraction))
+    other = make_project(client, title="O", freelancer_name="F", client_name="C")
+    response = client.post(
+        f"/api/projects/{other['id']}/draft", json=body_from_proposal(extraction), headers=other["auth"]["freelancer"]
+    )
     assert response.status_code == 422
     assert response.json()["error"]["fields"][0]["field"] == "source_proposal_id"
 

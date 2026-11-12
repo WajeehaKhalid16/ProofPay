@@ -1,15 +1,34 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { getAIStatus, proposeTerms } from '../../api/extraction.js'
 import { useAsync } from '../../hooks/useAsync.js'
 import { formatMoney } from '../../lib/format.js'
+
+// What the local model is doing, by elapsed time. These are honest descriptions of the stages of one
+// request, not measured progress: the backend answers only when the whole proposal is ready.
+function progressText(seconds) {
+  if (seconds < 4) return 'Sending the conversation to the local AI model…'
+  if (seconds < 15) return 'The model is reading the conversation…'
+  if (seconds < 45) return 'The model is writing the proposed terms…'
+  return 'Still working. A small model on a CPU can take a minute, longer right after it starts…'
+}
 
 export default function ExtractionPanel({ projectId, onApply, onExtracted }) {
   const status = useAsync((signal) => getAIStatus({ signal }), [])
   const [running, setRunning] = useState(false)
   const [result, setResult] = useState(null)
   const [error, setError] = useState(null)
+  const [elapsed, setElapsed] = useState(0)
+
+  useEffect(() => {
+    if (!running) return undefined
+    const started = Date.now()
+    setElapsed(0)
+    const timer = setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 500)
+    return () => clearInterval(timer)
+  }, [running])
 
   async function run() {
+    if (running) return
     setRunning(true)
     setError(null)
     setResult(null)
@@ -47,9 +66,17 @@ export default function ExtractionPanel({ projectId, onApply, onExtracted }) {
 
       <div className="extraction__actions">
         <button type="button" className="button" onClick={run} disabled={running || status.loading}>
-          {running ? 'Reading conversation…' : 'Propose terms from conversation'}
+          {running ? 'Working…' : 'Propose terms from conversation'}
         </button>
       </div>
+
+      {running && (
+        <div className="ai-progress" role="status" aria-live="polite">
+          <div className="ai-progress__bar" aria-hidden="true"><span /></div>
+          <p className="ai-progress__text">{progressText(elapsed)}</p>
+          <p className="ai-progress__meta">{elapsed}s elapsed · runs on this computer, usually 15 to 30 seconds · nothing is saved until you review it</p>
+        </div>
+      )}
 
       {error && (
         <div className="notice notice--error" role="alert">

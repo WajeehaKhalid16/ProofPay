@@ -34,6 +34,10 @@ pnpm-debug.log*
 *.db-wal
 *.db-shm
 /data/
+# Output of scripts/demo_walkthrough.py (audit exports)
+/demo-output/
+# Output of scripts/sandbox_verify.py (invoice ids of your own Sandbox account)
+/sandbox-results/
 
 # --- Logs ---
 *.log
@@ -47,3 +51,7 @@ logs/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+.env
+**/.env
+

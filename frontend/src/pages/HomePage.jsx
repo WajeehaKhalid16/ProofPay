@@ -4,8 +4,8 @@ import ProjectsPanel from '../components/projects/ProjectsPanel.jsx'
 
 const PRINCIPLES = [
   'AI can propose and explain. It cannot authorize a payment.',
-  'Only an agreement version approved by both parties will set payment limits (approval comes in a later phase).',
-  'A deterministic gateway will make every allow or block decision, in code (not built yet).',
+  'Only an agreement version approved by both parties sets payment limits.',
+  'A deterministic gateway makes every allow or block decision, in code. Only it can reach PayPal Sandbox.',
 ]
 
 export default function HomePage({ health }) {
@@ -16,10 +16,9 @@ export default function HomePage({ health }) {
           <p className="eyebrow">Agreement-bound payments</p>
           <h1 className="hero__title">AI agents can request invoices. They cannot exceed what both sides approved.</h1>
           <p className="hero__lead">
-            ProofPay is being built to turn an agreement that a freelancer and a client have both
-            approved into enforceable limits. When complete, every invoice request will be checked
-            against the latest approved version before anything reaches PayPal. Today it supports
-            shared workspaces and editable agreement drafts.
+            ProofPay turns an agreement that a freelancer and a client have both approved into
+            enforceable limits. Every invoice request is checked against the latest approved version
+            before anything reaches PayPal Sandbox. Hackathon prototype: Sandbox only, no real money.
           </p>
         </div>
       </section>

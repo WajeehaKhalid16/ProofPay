@@ -38,22 +38,56 @@ class LLMProvider(Protocol):
         ...
 
 
+# Generation settings shared by every call. They are identical on purpose: Ollama reloads the
+# model whenever the context size changes, so one size is used unless a prompt really needs more.
+DEFAULT_CONTEXT_TOKENS = 4096
+LARGE_CONTEXT_TOKENS = 8192
+MAX_OUTPUT_TOKENS = 700  # structured answers are short; this only bounds a runaway generation
+
+
+def context_tokens_for(system: str, user: str) -> int:
+    """Smallest standard context that fits the prompt plus the answer (about 3 characters per token)."""
+    estimated = (len(system) + len(user)) // 3 + MAX_OUTPUT_TOKENS
+    return DEFAULT_CONTEXT_TOKENS if estimated <= DEFAULT_CONTEXT_TOKENS - 200 else LARGE_CONTEXT_TOKENS
+
+
 class OllamaProvider:
     name = "ollama"
 
-    def __init__(self, base_url: str, model: str, timeout_seconds: float):
+    def __init__(self, base_url: str, model: str, timeout_seconds: float, keep_alive: str = "30m"):
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.timeout_seconds = timeout_seconds
+        self.keep_alive = keep_alive  # how long Ollama keeps the model in memory after a request
 
-    def generate_json(self, system: str, user: str, schema: dict) -> str:
+    def _payload(self, system: str, user: str, schema: dict | None, max_tokens: int = MAX_OUTPUT_TOKENS) -> dict:
         payload = {
             "model": self.model,
             "stream": False,
-            "format": schema,  # Ollama structured outputs: constrain to this JSON schema
-            "options": {"temperature": 0},
+            "keep_alive": self.keep_alive,
+            "options": {"temperature": 0, "num_ctx": context_tokens_for(system, user), "num_predict": max_tokens},
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
         }
+        if schema is not None:
+            payload["format"] = schema  # Ollama structured outputs: constrain to this JSON schema
+        return payload
+
+    def warm_up(self, system: str) -> None:
+        """Load the model and let it read `system` once, so the first real request does not pay for either.
+
+        One token of output is requested; the answer is discarded. Errors are the caller's to ignore.
+        """
+        request = urllib.request.Request(
+            f"{self.base_url}/api/chat",
+            data=json.dumps(self._payload(system, "Reply with OK.", None, max_tokens=1)).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
+            response.read()
+
+    def generate_json(self, system: str, user: str, schema: dict) -> str:
+        payload = self._payload(system, user, schema)
         request = urllib.request.Request(
             f"{self.base_url}/api/chat",
             data=json.dumps(payload).encode("utf-8"),
@@ -84,7 +118,8 @@ def build_provider(settings: Settings) -> LLMProvider:
         raise ProviderNotConfigured(f"Unsupported LLM_PROVIDER '{settings.llm_provider}'. Use 'ollama' or 'none'.")
     if not settings.llm_model.strip():
         raise ProviderNotConfigured("No AI model is configured. Set LLM_MODEL in .env.")
-    return OllamaProvider(settings.ollama_base_url, settings.llm_model.strip(), settings.llm_timeout_seconds)
+    return OllamaProvider(settings.ollama_base_url, settings.llm_model.strip(), settings.llm_timeout_seconds,
+                          keep_alive=settings.llm_keep_alive.strip() or "30m")
 
 
 def describe_status(settings: Settings) -> tuple[bool, str, str]:

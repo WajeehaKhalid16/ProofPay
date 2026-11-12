@@ -7,7 +7,7 @@ from tests.conftest import rev
 
 def say(client, project, *lines):
     for role, content in lines:
-        r = client.post(f"/api/projects/{project['id']}/messages", json={"role": role, "content": content})
+        r = client.post(f"/api/projects/{project['id']}/messages", json={"content": content}, headers=project["auth"][role])
         assert r.status_code == 201
 
 
@@ -78,7 +78,8 @@ def test_matched_amounts_carry_sources_and_unverified_limitations(client, projec
     assert body["proposal"]["milestones"][0]["amount_sources"] == [1]
     assert body["proposal"]["total_sources"] == [1]
     assert any("does not verify which milestone" in text for text in body["limitations"])
-    assert any("not checked against the conversation" in text for text in body["limitations"])
+    # Text fields now get a wording check; the limitation says exactly how far that goes.
+    assert any("not that the meaning is right" in text and "are not checked" in text for text in body["limitations"])
     assert body["requires_human_review"] is True and body["saved"] is False
 
 
