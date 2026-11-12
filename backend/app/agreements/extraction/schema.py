@@ -27,34 +27,67 @@ def _reject_bool(value):
     return value
 
 
-RawAmount = Annotated[str | None, BeforeValidator(_amount_to_str), Field(max_length=40)]
-RawCount = Annotated[int | None, BeforeValidator(_reject_bool), Field(ge=0, le=100)]
-ShortText = Annotated[str | None, Field(max_length=5000)]
+# Constraints sit on the non-null member, so an explicit null from the model is valid.
+RawAmount = Annotated[Annotated[str, Field(max_length=40)] | None, BeforeValidator(_amount_to_str)]
+RawCount = Annotated[Annotated[int, Field(ge=0, le=100)] | None, BeforeValidator(_reject_bool)]
+ShortText = Annotated[str, Field(max_length=5000)] | None
 
 
 class RawMilestone(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    name: Annotated[str | None, Field(max_length=200)] = None
-    description: Annotated[str | None, Field(max_length=2000)] = None
+    name: Annotated[str, Field(max_length=200)] | None = None
+    description: Annotated[str, Field(max_length=2000)] | None = None
     amount: RawAmount = None
-    currency: Annotated[str | None, Field(max_length=10)] = None
+    currency: Annotated[str, Field(max_length=10)] | None = None
 
 
 class RawExtraction(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    title: Annotated[str | None, Field(max_length=200)] = None
+    title: Annotated[str, Field(max_length=200)] | None = None
     scope: ShortText = None
     deliverables: Annotated[list[Annotated[str, Field(max_length=500)]], Field(max_length=50)] = []
-    currency: Annotated[str | None, Field(max_length=10)] = None
+    currency: Annotated[str, Field(max_length=10)] | None = None
     total_amount: RawAmount = None
     revision_allowance: RawCount = None
+    # Asked for separately because small models extract short, named facts far more reliably than
+    # one compound "other terms" field. The service folds both into additional_terms.
+    timeline: Annotated[str, Field(max_length=300)] | None = None
+    payment_terms: Annotated[str, Field(max_length=500)] | None = None
     additional_terms: ShortText = None
     milestones: Annotated[list[RawMilestone], Field(max_length=50)] = []
     clarifications: Annotated[list[Annotated[str, Field(max_length=500)]], Field(max_length=30)] = []
 
 
+_TEXT = {"anyOf": [{"type": "string"}, {"type": "null"}]}
+
+
 def output_json_schema() -> dict:
-    """JSON schema handed to the provider to constrain its output format."""
-    return RawExtraction.model_json_schema()
+    """JSON schema handed to the provider to constrain its output format.
+
+    Hand-written rather than generated from RawExtraction, for two reasons:
+    - every property is REQUIRED. With optional properties, constrained decoding lets a small model
+      skip a field entirely, which is how explicit titles, deliverables and currencies were lost.
+    - it is small and flat, and its property order is the order the model writes the fields in.
+    RawExtraction stays lenient, so an answer that omits a field is still parsed.
+    """
+    milestone = {
+        "type": "object",
+        "properties": {"name": {"type": "string"}, "amount": _TEXT},
+        "required": ["name", "amount"],
+    }
+    properties = {
+        "title": _TEXT,
+        "deliverables": {"type": "array", "items": {"type": "string"}},
+        "scope": _TEXT,
+        "currency": _TEXT,
+        "total_amount": _TEXT,
+        "revision_allowance": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+        "timeline": _TEXT,
+        "payment_terms": _TEXT,
+        "additional_terms": _TEXT,
+        "milestones": {"type": "array", "items": milestone},
+        "clarifications": {"type": "array", "items": {"type": "string"}},
+    }
+    return {"type": "object", "properties": properties, "required": list(properties)}

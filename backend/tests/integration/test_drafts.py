@@ -1,6 +1,6 @@
 import pytest
 
-from tests.conftest import rev
+from tests.conftest import make_project, rev
 
 FULL = {
     "title": "Website redesign",
@@ -243,21 +243,27 @@ def test_bad_reorder_and_unknown_milestone(client, project):
 
 def test_cross_project_milestone_access_is_blocked(client, project):
     victim = create(client, project)
-    other = client.post("/api/projects", json={"title": "Other", "freelancer_name": "F", "client_name": "C"}).json()
-    other_draft = create(client, other)
+    other = make_project(client, title="Other", freelancer_name="F", client_name="C")
+    other_auth = other["auth"]["freelancer"]
+    other_draft = client.post(f"/api/projects/{other['id']}/draft", json=FULL, headers=other_auth).json()
     victim_mid = victim["milestones"][0]["id"]
     other_base = f"/api/projects/{other['id']}/draft/milestones"
-    h = rev(other_draft)
+    h = {**rev(other_draft), **other_auth}
 
+    # The other project's own participant cannot reach the victim's milestones through their draft...
     assert client.patch(f"{other_base}/{victim_mid}", json={"amount": "1"}, headers=h).status_code == 404
     assert client.delete(f"{other_base}/{victim_mid}", headers=h).status_code == 404
     order = [victim_mid, other_draft["milestones"][1]["id"]]
     assert client.put(f"{other_base}/order", json={"milestone_ids": order}, headers=h).status_code == 422
     body = {**FULL, "milestones": [{"id": victim_mid, "name": "Stolen", "amount": "1"}]}
     assert client.put(f"/api/projects/{other['id']}/draft", json=body, headers=h).status_code == 422
+    # ...nor directly through the victim project's URLs.
+    victim_h = {**rev(victim), **other_auth}
+    assert client.get(draft_url(project), headers=other_auth).status_code == 404
+    assert client.patch(f"{draft_url(project)}/milestones/{victim_mid}", json={"amount": "1"}, headers=victim_h).status_code == 404
 
     assert client.get(draft_url(project)).json() == victim
-    assert client.get(f"/api/projects/{other['id']}/draft").json()["revision"] == 1
+    assert client.get(f"/api/projects/{other['id']}/draft", headers=other_auth).json()["revision"] == 1
 
 
 def test_apply_milestone_sum_requires_confirmation(client, project):

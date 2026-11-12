@@ -24,7 +24,7 @@ def seed_conversation(client, project, lines=None):
         ("client", "Great. Can we split it in two milestones of 250 each: design, then build?"),
     ]
     for role, content in lines:
-        client.post(f"/api/projects/{project['id']}/messages", json={"role": role, "content": content})
+        client.post(f"/api/projects/{project['id']}/messages", json={"content": content}, headers=project["auth"][role])
 
 
 def extract(client, project):

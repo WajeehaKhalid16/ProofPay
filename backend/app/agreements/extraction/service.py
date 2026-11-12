@@ -17,6 +17,7 @@ These checks reduce some fabrication risks. They do not prevent hallucination.
 
 import json
 import logging
+import re
 import sqlite3
 from decimal import Decimal
 
@@ -50,10 +51,66 @@ LIMITATIONS = [
     "Every value is an AI proposal and needs human review before it is saved.",
     "Kept amounts were found written as money in the conversation. ProofPay does not verify which milestone "
     "or total each amount belongs to, or that it is the latest agreed value.",
-    "Title, scope, deliverables, milestone names and descriptions, and additional terms are written by the AI "
-    "and are not checked against the conversation.",
+    "Scope, deliverables, timeline, payment terms and other terms are written by the AI. ProofPay only checks "
+    "that their words and numbers appear in the conversation, not that the meaning is right. The title, "
+    "milestone names and descriptions are not checked.",
     "Questions marked as written by the AI come from the model, not from ProofPay's checks.",
 ]
+
+# ---------------------------------------------------------------- wording checks
+# A cheap guard against invented text: a proposed phrase is kept only if enough of its meaningful
+# words, and all of its numbers, are written somewhere in the people's messages. It compares
+# wording, not meaning.
+
+_WORD_RE = re.compile(r"[a-z]+|[0-9]+(?:\.[0-9]+)?")
+_FILLER = {
+    "the", "and", "for", "with", "that", "this", "will", "from", "have", "has", "are", "was", "were", "been", "being",
+    "all", "any", "each", "after", "before", "when", "then", "than", "into", "onto", "upon", "within", "per", "not",
+    "project", "agreement", "terms", "work", "made", "make", "must", "shall", "should", "can", "may", "its", "their",
+}
+_NUMBER_WORDS = {"one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7", "eight": "8",
+                 "nine": "9", "ten": "10", "eleven": "11", "twelve": "12", "fourteen": "14", "thirty": "30"}
+
+
+def _stem(word: str) -> str:
+    return word if word[0].isdigit() else word[:4]
+
+
+def conversation_vocabulary(texts: list[str]) -> set[str]:
+    """Stems and numbers written by the people (number words count as their digits)."""
+    vocab: set[str] = set()
+    for text in texts:
+        for w in _WORD_RE.findall(text.lower()):
+            vocab.add(_stem(w))
+            if w in _NUMBER_WORDS:
+                vocab.add(_NUMBER_WORDS[w])
+    return vocab
+
+
+def is_grounded(text: str, vocab: set[str], min_share: float = 0.6) -> bool:
+    """True when every number and most meaningful words of `text` appear in the conversation."""
+    words = _WORD_RE.findall(text.lower())
+    numbers = [w for w in words if w[0].isdigit()]
+    if any(n not in vocab and n.rstrip("0").rstrip(".") not in vocab for n in numbers):
+        return False
+    meaningful = [w for w in words if not w[0].isdigit() and len(w) >= 3 and w not in _FILLER]
+    if not meaningful:
+        return bool(numbers)
+    found = sum(1 for w in meaningful if _stem(w) in vocab or _NUMBER_WORDS.get(w) in vocab)
+    return found / len(meaningful) >= min_share
+
+
+# Questions from the model are dropped when they ask about something the proposal already holds.
+_QUESTION_TOPICS = {
+    "total": r"\b(amount|price|total|cost|budget|fee|pay(?:ment)? amount|how much)\b",
+    "currency": r"\bcurrenc",
+    "revisions": r"\brevision",
+    "deliverables": r"\b(deliverable|pages?|screens?|features?|items?)\b",
+    "timeline": r"\b(timeline|deadline|duration|completion|complete[d]?|days?|weeks?|when .* (due|finish)|how long)\b",
+    "payment_terms": r"\b(payment (terms?|schedule|condition)|when .* pa(y|id)|paid)\b",
+    "title": r"\b(title|project name)\b",
+    "scope": r"\bscope\b",
+}
 
 
 def _people_messages(messages) -> list:
@@ -95,9 +152,17 @@ def _fmt_ids(ids: list[int]) -> str:
     return ", ".join(f"#{i}" for i in ids)
 
 
-def review_proposal(raw: RawExtraction, facts: ConversationFacts) -> tuple[ProposedTerms, list[IssueOut]]:
-    """Deterministically check an AI proposal against conversation facts."""
+def review_proposal(
+    raw: RawExtraction, facts: ConversationFacts, conversation: list[str] | None = None
+) -> tuple[ProposedTerms, list[IssueOut]]:
+    """Deterministically check an AI proposal against conversation facts.
+
+    `conversation` is the text of the people's messages. When given, proposed wording that does not
+    appear in it is removed, and facts the checks themselves found (a single stated currency or
+    revision count) fill a gap the model left.
+    """
     issues: list[IssueOut] = []
+    vocab = conversation_vocabulary(conversation) if conversation else None
 
     def flag(code: str, message: str, field: str | None = None, source: str = "check") -> None:
         issues.append(IssueOut(code=code, message=message, field=field, source=source))
@@ -117,6 +182,13 @@ def review_proposal(raw: RawExtraction, facts: ConversationFacts) -> tuple[Propo
                 currency = None
             elif evidence == "symbol":
                 flag("CURRENCY_ASSUMED", f"{currency} was inferred from a symbol or word such as '$' or 'dollars'. Confirm it.", "currency")
+    elif vocab is not None:
+        # The model left the currency empty. If the people wrote exactly one currency code with an
+        # amount, that is a fact from the conversation, not a guess.
+        stated_codes = {c for m in facts.money if m.explicit_currency and len(m.currencies) == 1 for c in m.currencies}
+        if len(stated_codes) == 1:
+            currency = next(iter(stated_codes))
+            flag("CURRENCY_FROM_CONVERSATION", f"The AI left the currency empty. ProofPay found {currency} written with an amount in the conversation and filled it in. Confirm it.", "currency")
 
     if facts.shorthand and (raw.total_amount is not None or any(m.amount is not None for m in raw.milestones)):
         examples = ", ".join(sorted({s for s, _ in facts.shorthand})[:3])
@@ -170,6 +242,15 @@ def review_proposal(raw: RawExtraction, facts: ConversationFacts) -> tuple[Propo
         )
         milestone_terms.append(MilestoneTerms(name=_clean(m.name), amount=amount))
 
+    # ---- no payment stage proposed: one milestone for the whole total is the only reading that adds
+    # nothing to what was written. It is labelled, and a person can split it.
+    other_prices = {m.value for m in facts.money if (m.currencies or m.total_like) and not m.per_unit} - ({total} if total is not None else set())
+    if not milestones and total is not None and vocab is not None and not other_prices:
+        milestones.append(ProposedMilestone(name="Full payment", description=None, amount=format_amount(total, currency),
+                                            currency=currency, amount_sources=total_sources))
+        milestone_terms.append(MilestoneTerms(name="Full payment", amount=total))
+        flag("MILESTONE_FROM_TOTAL", "The AI listed no payment stages. ProofPay proposed a single milestone for the whole total. Split or rename it if payment is staged.", "milestones")
+
     # ---- competing / superseded prices
     milestone_amounts = [t.amount for t in milestone_terms if t.amount is not None]
     competing, later = competing_prices(facts, total, total_sources, milestone_amounts)
@@ -194,19 +275,45 @@ def review_proposal(raw: RawExtraction, facts: ConversationFacts) -> tuple[Propo
             "revision_allowance",
         )
         revision_allowance = None
+    if revision_allowance is None and raw.revision_allowance is None and vocab is not None and len(stated) == 1:
+        revision_allowance = stated[0]
+        flag("REVISIONS_FROM_CONVERSATION", f"The AI left the revision count empty. ProofPay found {stated[0]} revision round(s) written in the conversation and filled it in. Confirm it.", "revision_allowance")
     if len(stated) > 1:
         flag("REVISIONS_CONFLICT", f"The conversation mentions different revision counts ({', '.join(map(str, stated))}). Confirm which applies.", "revision_allowance")
 
-    deliverables = [d.strip() for d in raw.deliverables if d and d.strip()]
+    # ---- wording: keep text only if it is written in the conversation
+    def worded(value: str | None, field: str, label: str, min_share: float = 0.6) -> str | None:
+        value = _clean(value)
+        if value is None or vocab is None or is_grounded(value, vocab, min_share):
+            return value
+        flag("TEXT_NOT_IN_CONVERSATION", f"{label}: the AI wrote \u201c{value[:120]}\u201d, which is not written in the conversation. It was removed.", field)
+        return None
+
+    title = _clean(raw.title)  # a title is a summary label, so its wording is not required to match
+    scope = worded(raw.scope, "scope", "Scope", 0.5)
+    deliverables = []
+    for d in raw.deliverables:
+        kept = worded(d, "deliverables", "Deliverable")
+        if kept and kept.lower() not in {x.lower() for x in deliverables}:
+            deliverables.append(kept)
+    timeline = worded(raw.timeline, "additional_terms", "Timeline")
+    payment_terms = worded(raw.payment_terms, "additional_terms", "Payment terms")
+    other_terms = worded(raw.additional_terms, "additional_terms", "Other terms")
+    # The agreement has one free-text terms field; timeline and payment condition are stored there, labelled.
+    term_lines = [f"Timeline: {timeline}" if timeline else None, f"Payment: {payment_terms}" if payment_terms else None]
+    if other_terms and other_terms not in (timeline, payment_terms):
+        term_lines.append(other_terms)
+    additional_terms = "\n".join(line for line in term_lines if line) or None
+
     proposal = ProposedTerms(
-        title=_clean(raw.title),
-        scope=_clean(raw.scope),
+        title=title,
+        scope=scope,
         deliverables=deliverables,
         currency=currency,
         total_amount=format_amount(total, currency),
         total_sources=total_sources,
         revision_allowance=revision_allowance,
-        additional_terms=_clean(raw.additional_terms),
+        additional_terms=additional_terms,
         milestones=milestones,
     )
 
@@ -222,9 +329,24 @@ def review_proposal(raw: RawExtraction, facts: ConversationFacts) -> tuple[Propo
     ):
         issues.append(IssueOut(**rule_issue.as_dict()))
 
+    # ---- the model's questions: only those about something the proposal does not already hold
+    answered = {
+        "total": total is not None, "currency": currency is not None, "revisions": revision_allowance is not None,
+        "deliverables": bool(deliverables), "timeline": timeline is not None, "payment_terms": payment_terms is not None,
+        "title": title is not None, "scope": scope is not None,
+    }
+    asked: set[str] = set()
     for question in raw.clarifications:
-        if question.strip():
-            flag("NEEDS_CLARIFICATION", question.strip(), source="model")
+        question = question.strip()
+        if not question or question.lower() in asked:
+            continue
+        # A question is about the first topic it names ("the total amount, per page?" is about the total).
+        hits = [(m.start(), t) for t, pattern in _QUESTION_TOPICS.items() if (m := re.search(pattern, question, re.I))]
+        if hits and answered[min(hits)[1]]:
+            continue  # the proposal already holds the answer
+        asked.add(question.lower())
+        if len(asked) <= 5:
+            flag("NEEDS_CLARIFICATION", question, source="model")
 
     return proposal, issues
 
@@ -248,7 +370,7 @@ def extract_terms(conn: sqlite3.Connection, project_id: str, provider_factory) -
 
     raw = parse_model_output(raw_text)
     facts = analyse([(m.id, m.content) for m in people])
-    proposal, issues = review_proposal(raw, facts)
+    proposal, issues = review_proposal(raw, facts, [m.content for m in people])
 
     proposal_id = new_id()
     with transaction(conn):

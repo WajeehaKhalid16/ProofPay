@@ -18,7 +18,7 @@ def test_init_creates_directory_and_file(tmp_path):
     assert _tables(db_path) == {"schema_migrations"}
 
 
-def test_real_migrations_create_only_phase_two_tables(tmp_path):
+def test_real_migrations_create_only_phase_one_to_six_tables(tmp_path):
     db_path = tmp_path / "proofpay.db"
     init_db(db_path)
     tables = _tables(db_path) - {"sqlite_sequence"}
@@ -30,10 +30,23 @@ def test_real_migrations_create_only_phase_two_tables(tmp_path):
         "agreement_milestones",
         "ai_proposals",
         "draft_field_provenance",
+        # Phase 3
+        "participants",
+        "sessions",
+        "agreement_versions",
+        "agreement_approvals",
+        # Phase 4
+        "memories",
+        "memory_sources",
+        "memory_events",
+        "assistant_turns",
+        # Phase 5 + 6
+        "gateway_decisions",
+        "invoice_operations",
+        "invoice_operation_events",
+        "paypal_webhook_events",
+        "braintree_transactions",
     }
-    # No approval, frozen-version, invoice, decision or memory tables before their phase.
-    for later in ("approvals", "agreement_versions", "invoices", "decision_log", "memories"):
-        assert later not in tables
 
 
 def test_migration_0002_upgrades_a_0001_database_without_losing_data(tmp_path):
@@ -50,10 +63,21 @@ def test_migration_0002_upgrades_a_0001_database_without_losing_data(tmp_path):
         conn.execute("INSERT INTO projects VALUES ('p', 'T', '', 'F', 'C', 't', 't')")
         conn.execute("INSERT INTO agreement_drafts (project_id, total_amount, created_at, updated_at) VALUES ('p', '500.00', 't', 't')")
 
-    assert init_db(db_path) == ["0002_revisions_provenance.sql"]
+    applied = init_db(db_path)
+    assert applied[0] == "0002_revisions_provenance.sql"
+    assert applied == sorted(p.name for p in MIGRATIONS_DIR.glob("*.sql"))[1:]
     with get_connection(db_path) as conn:
         row = conn.execute("SELECT total_amount, revision FROM agreement_drafts WHERE project_id = 'p'").fetchone()
+        participants = conn.execute(
+            "SELECT role, display_name, access_key_hash FROM participants WHERE project_id = 'p' ORDER BY role"
+        ).fetchall()
     assert (row["total_amount"], row["revision"]) == ("500.00", 1)
+    # 0003 gives existing projects their two participants, without access keys
+    # (keys are issued later with the local CLI).
+    assert [(p["role"], p["display_name"], p["access_key_hash"]) for p in participants] == [
+        ("client", "C", None),
+        ("freelancer", "F", None),
+    ]
 
 
 @pytest.mark.parametrize("bad", ["", "abc", "1,000", "1.2.3", ".5", "5.", "-1", "1e3", "٥٠٠"])

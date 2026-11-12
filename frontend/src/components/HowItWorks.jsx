@@ -1,8 +1,9 @@
 const STEPS = [
   { title: 'Discuss', text: 'Freelancer and client agree on scope, milestones and price in one shared conversation.', available: true },
   { title: 'Draft', text: 'AI proposes structured terms. People edit them; code validates the numbers.', available: true },
-  { title: 'Approve', text: 'Both parties will approve; only then will a version be frozen.', available: false },
-  { title: 'Enforce', text: 'A deterministic gateway will check every invoice request before anything reaches PayPal.', available: false },
+  { title: 'Freeze and approve', text: 'A draft is frozen into a hashed version. It is agreed only when both parties approve that exact version.', available: true },
+  { title: 'Remember and ask', text: 'Memory and answers cite their sources. Only approved versions are treated as agreed terms.', available: true },
+  { title: 'Enforce', text: 'A deterministic gateway checks every invoice request against the approved version before anything reaches PayPal Sandbox.', available: true },
 ]
 
 export default function HowItWorks() {
